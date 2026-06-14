@@ -207,6 +207,12 @@ const BOOK = {
           In Cypher or SPARQL you describe the <em>pattern</em> you want to match (e.g. "people born in the US now living in Europe"), and the engine finds the path. Doing the same with recursive SQL Common Table Expressions is possible but far more verbose.</div>
         </div>
 
+        <p>See it for yourself — run the same questions against one dataset and compare the <strong>graph</strong> query to its <strong>relational</strong> equivalent:</p>
+        <div class="viz" data-viz="query-playground">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>Query playground — Cypher vs SQL, same data</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <div class="takeaways">
           <h3>🎓 Key takeaways</h3>
           <ul>
@@ -290,6 +296,22 @@ const BOOK = {
           </table>
         </div>
 
+        <h2 id="other-indexes">Other indexing structures</h2>
+        <p>The primary key is just the start. Real databases offer a whole family of indexes, each making a different access pattern fast — and each adding write cost:</p>
+        <ul>
+          <li><strong>Secondary index:</strong> index a non-key column (e.g. <code>city</code>). Each entry points to the matching row(s) in the table heap. Essential for filters and joins.</li>
+          <li><strong>Clustered index:</strong> store the whole row <em>inside</em> the index leaf (MySQL InnoDB's primary key, SQLite). No second hop to a heap — the index <em>is</em> the data.</li>
+          <li><strong>Covering index:</strong> include extra columns in the index so a query is answered from the index alone — an <em>index-only scan</em> that never touches the table.</li>
+          <li><strong>Multi-column &amp; multi-dimensional:</strong> concatenated indexes serve prefix queries (column order matters); R-trees / geo indexes handle 2-D queries like latitude+longitude.</li>
+          <li><strong>Full-text &amp; fuzzy:</strong> Lucene-style indexes match synonyms and misspellings using in-memory automata over the term dictionary.</li>
+          <li><strong>In-memory databases</strong> (Redis, VoltDB, Memcached): keep everything in RAM. Their real edge isn't avoiding disk reads — it's avoiding the cost of <em>encoding</em> data into a disk-friendly form.</li>
+        </ul>
+
+        <div class="viz" data-viz="index-types">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>Secondary vs clustered vs covering — trace a lookup</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <h2 id="oltp-olap">OLTP vs OLAP</h2>
         <p>Two very different access patterns drive two different storage designs:</p>
         <div class="card-grid">
@@ -368,6 +390,12 @@ const BOOK = {
           <div class="ico">🔑</div>
           <div class="body"><strong>The merits of schemas</strong>
           Binary schemas give you: compactness (no field names in the data), documentation that is guaranteed up-to-date, a schema registry to check compatibility before deploying, and code generation in statically typed languages. You get the validation of schema-on-write <em>and</em> the flexibility to evolve.</div>
+        </div>
+
+        <p>To really see why binary formats win, watch the <em>same record</em> become bytes in each format — and where every byte goes:</p>
+        <div class="viz" data-viz="byte-encoder">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>Byte-level encoding — JSON vs Protocol Buffers vs Avro</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
         </div>
 
         <h2 id="dataflow">Modes of dataflow</h2>
@@ -458,6 +486,12 @@ const BOOK = {
           Two leaders may concurrently modify the same record differently. Resolution strategies: avoid conflicts (route a record's writes to one leader), <strong>Last-Write-Wins</strong> (simple but loses data), merge values, or record the conflict and resolve in application code. Topologies (all-to-all, star, circular) affect how changes propagate.</div>
         </div>
 
+        <p>Every leader must forward its writes to every other leader — but how they're wired changes the failure modes. Send a write and watch it propagate:</p>
+        <div class="viz" data-viz="replication-topologies">
+          <div class="viz-head"><span class="viz-badge">Animated</span><h4>Multi-leader topologies — all-to-all vs star vs circular</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <h2 id="leaderless">Leaderless replication</h2>
         <p>Any replica accepts writes directly (Dynamo-style: Cassandra, Riak, Voldemort). The client (or a coordinator) sends each write to several replicas and each read to several replicas. Consistency is recovered with:</p>
         <ul>
@@ -477,6 +511,12 @@ const BOOK = {
           <div class="ico">⚠️</div>
           <div class="body"><strong>Quorums are not bulletproof</strong>
           Even with w + r &gt; n, edge cases break the guarantee: sloppy quorums (writing to the "wrong" nodes during a partition), concurrent writes needing conflict resolution, and timing of read repair. To track concurrency, Dynamo systems use <strong>version vectors</strong>; truly concurrent writes (no causal ordering) become <em>siblings</em> the application must merge.</div>
+        </div>
+
+        <p>How does a leaderless store tell a safe overwrite from a genuine conflict? It compares <strong>version vectors</strong>. Step through the classic shopping-cart example:</p>
+        <div class="viz" data-viz="version-vectors">
+          <div class="viz-head"><span class="viz-badge">Animated</span><h4>Version vectors — concurrent writes become siblings to merge</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
         </div>
 
         <div class="takeaways">
@@ -536,6 +576,11 @@ const BOOK = {
         <div class="card-grid">
           <div class="card"><div class="card-ico">📄</div><h4>By document (local index)</h4><p>Each partition keeps its own secondary index covering only its documents. Writes are cheap (one partition), but reads must <strong>scatter/gather</strong> across all partitions. Used by MongoDB, Cassandra, Elasticsearch.</p></div>
           <div class="card"><div class="card-ico">🔤</div><h4>By term (global index)</h4><p>A global index, itself partitioned by the search term. Reads are efficient (go to one partition), but a single write may need to update indexes on <strong>several</strong> partitions, often asynchronously.</p></div>
+        </div>
+
+        <div class="viz" data-viz="secondary-index-partitioning">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>Local vs global secondary indexes — count the partitions each touches</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
         </div>
 
         <h2 id="rebalancing">Rebalancing partitions</h2>
@@ -624,6 +669,11 @@ const BOOK = {
         <h3>Snapshot Isolation (Repeatable Read)</h3>
         <p>Each transaction reads from a <strong>consistent snapshot</strong> of the database — all the data as it existed when the transaction started. This prevents <em>read skew</em> (non-repeatable reads), which is vital for backups and long analytic queries. Implemented with <strong>MVCC</strong> (multi-version concurrency control): the database keeps several committed versions of each object so readers never block writers and vice-versa.</p>
 
+        <div class="viz" data-viz="mvcc-snapshot">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>MVCC — how a long-running reader keeps a stable snapshot</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <h3>Lost updates, write skew, and phantoms</h3>
         <div class="card-grid">
           <div class="card"><div class="card-ico">💸</div><h4>Lost update</h4><p>Two read-modify-write cycles race (e.g. incrementing a counter); one overwrites the other. Fixes: atomic operations, explicit locks, automatic detection, or compare-and-set.</p></div>
@@ -633,6 +683,12 @@ const BOOK = {
 
         <div class="viz" data-viz="lost-update">
           <div class="viz-head"><span class="viz-badge">Animated</span><h4>Lost update — step through a read-modify-write race</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
+        <p>Write skew is subtler than a lost update: the two transactions touch <em>different</em> rows, so locking a single row can't help. Step through the on-call doctors:</p>
+        <div class="viz" data-viz="write-skew">
+          <div class="viz-head"><span class="viz-badge">Animated</span><h4>Write skew — two doctors, one broken invariant</h4></div>
           <div class="viz-body"><div class="viz-loading">Loading…</div></div>
         </div>
 
@@ -719,6 +775,11 @@ const BOOK = {
           A node holding a lease/lock can pause (GC) long enough for its lease to expire and another node to take over. When it wakes, it still <em>thinks</em> it's the leader — a "zombie." The defense is <strong>fencing tokens</strong>: the lock service hands out a monotonically increasing number, and the storage system rejects any write carrying a stale token.</div>
         </div>
 
+        <div class="viz" data-viz="fencing-tokens">
+          <div class="viz-head"><span class="viz-badge">Animated</span><h4>Fencing tokens — stopping a zombie leader from corrupting data</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <h2 id="truth-lies">Knowledge, truth, and lies</h2>
         <p>Since no node can trust its own clock or judgement, distributed systems rely on a <strong>quorum</strong> — decisions made by a majority of nodes — rather than any single node. "The truth is defined by the majority." A node may be declared dead by the majority and must abide by that, even if it feels perfectly alive.</p>
         <ul>
@@ -790,6 +851,11 @@ const BOOK = {
           <li><strong>Lamport timestamps</strong> give a <em>total</em> order consistent with causality, using a counter + node ID — but you can't tell from them alone whether two operations are concurrent, and they don't help with constraints in real time.</li>
           <li><strong>Total order broadcast</strong> (atomic broadcast) is the real goal: deliver the same messages to every node, in the same order, reliably. It's exactly equivalent to <em>consensus</em>, and it's how you build a linearizable storage system or a replicated state machine.</li>
         </ul>
+
+        <div class="viz" data-viz="lamport-clock">
+          <div class="viz-head"><span class="viz-badge">Animated</span><h4>Lamport timestamps — a logical clock that respects causality</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
 
         <h2 id="consensus">Distributed transactions & consensus</h2>
         <p>Consensus means <strong>several nodes agreeing on one value</strong>, such that they don't go back on it. It underlies leader election, atomic commit across partitions, and more.</p>
@@ -877,6 +943,12 @@ const BOOK = {
           <li><strong>Broadcast hash join (map-side):</strong> if one side is small, load it into memory on every mapper — no reducer needed.</li>
           <li><strong>Partitioned hash join (map-side):</strong> if both sides are partitioned the same way, join within each partition.</li>
         </ul>
+
+        <div class="viz" data-viz="join-algorithms">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>The three MapReduce join strategies, side by side</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <div class="callout warn">
           <div class="ico">🔥</div>
           <div class="body"><strong>Handling skew (the "hot key" problem)</strong>
@@ -888,6 +960,12 @@ const BOOK = {
 
         <h2 id="beyond-mapreduce">Beyond MapReduce</h2>
         <p>MapReduce is robust but rigid: every job writes its full output to disk, so multi-stage workflows materialize lots of intermediate state and start/stop repeatedly. Newer <strong>dataflow engines</strong> — Spark, Tez, Flink — handle the whole workflow as one graph of operators, keeping intermediate data in memory or pipelining it, which is far faster for iterative algorithms (machine learning, graph processing like PageRank via the "Pregel" model). High-level languages like Hive, Pig, and Spark SQL make all this declarative.</p>
+
+        <p>Iterative <strong>graph algorithms</strong> need a different shape than map→reduce. The <strong>Pregel</strong> model has vertices exchange messages over repeated <em>supersteps</em> — step through PageRank converging:</p>
+        <div class="viz" data-viz="pregel-pagerank">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>Pregel / PageRank — message passing across supersteps</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
 
         <div class="takeaways">
           <h3>🎓 Key takeaways</h3>
@@ -949,6 +1027,12 @@ const BOOK = {
           Immutable events are the truth; the current state of a table, index, or cache is just a derived view you can always rebuild. This reframing — championed in the "Turning the database inside out" idea — unifies databases and stream processing.</div>
         </div>
 
+        <p>Watch a write to the source database ripple out to every derived system through the change log:</p>
+        <div class="viz" data-viz="cdc-pipeline">
+          <div class="viz-head"><span class="viz-badge">Animated</span><h4>Change Data Capture — one write, many views kept in sync</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <h2 id="processing-streams">Processing streams &amp; reasoning about time</h2>
         <p>What do you <em>do</em> with a stream? Common uses: <strong>complex event processing</strong> (search for patterns), <strong>stream analytics</strong> (rolling aggregates over windows), and maintaining <strong>materialized views</strong>. Aggregation happens over <strong>windows</strong>:</p>
         <ul>
@@ -957,6 +1041,12 @@ const BOOK = {
           <li><strong>Sliding</strong> — all events within an interval of each other.</li>
           <li><strong>Session</strong> — group activity by a user, gap-bounded.</li>
         </ul>
+
+        <div class="viz" data-viz="stream-windows">
+          <div class="viz-head"><span class="viz-badge">Interactive</span><h4>The four window types over one event stream</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
+        </div>
+
         <div class="callout warn">
           <div class="ico">⏳</div>
           <div class="body"><strong>Event time vs processing time</strong>
@@ -1003,6 +1093,12 @@ const BOOK = {
           <div class="ico">🔑</div>
           <div class="body"><strong>Total ordering of writes solves consistency</strong>
           If all writes go through a single ordered log and every derived system consumes that log <em>in the same order</em>, the derived systems will eventually converge to a consistent state — no distributed transactions required. Change data capture and event sourcing make this practical.</div>
+        </div>
+
+        <p>Two architectures embody this idea. Toggle between the classic <strong>Lambda</strong> split and the log-centric <strong>unified-log</strong> approach the book favors:</p>
+        <div class="viz" data-viz="lambda-architecture">
+          <div class="viz-head"><span class="viz-badge">Animated</span><h4>Lambda architecture vs the unified log (kappa)</h4></div>
+          <div class="viz-body"><div class="viz-loading">Loading…</div></div>
         </div>
 
         <h2 id="unbundling">Unbundling the database</h2>

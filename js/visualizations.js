@@ -1369,6 +1369,898 @@
   };
 
   /* =========================================================
+     CH3 — Index types (secondary / clustered / covering)
+     ========================================================= */
+  VIZ["index-types"] = function (root) {
+    let mode = "secondary";
+    const W = 720, H = 320, svg = svgRoot(W, H);
+    const rows = [
+      { id: 1, name: "Anna", city: "Berlin" },
+      { id: 2, name: "Bill", city: "London" },
+      { id: 3, name: "Ken", city: "Tokyo" },
+      { id: 4, name: "Lucy", city: "London" }
+    ];
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function heapRow(x, y, r, hot, dim) {
+      const g = s("g");
+      g.appendChild(s("rect", { x, y, width: 150, height: 30, rx: 5, fill: hot ? C("--accent") : C("--bg-elev-2"), stroke: hot ? C("--accent") : C("--border"), "stroke-width": 1.5, opacity: dim ? 0.35 : 1 }));
+      g.appendChild(s("text", { x: x + 8, y: y + 20, fill: hot ? "#fff" : C("--text-dim"), "font-size": 11, "font-family": "var(--font-mono)", text: "id:" + r.id + "  " + r.name + "  " + r.city }));
+      svg.appendChild(g); return { x, y };
+    }
+    function idxEntry(x, y, label, hot) {
+      const g = s("g");
+      g.appendChild(s("rect", { x, y, width: 168, height: 28, rx: 5, fill: hot ? C("--accent-2") : C("--bg-elev-2"), stroke: hot ? C("--accent-2") : C("--border"), "stroke-width": 1.5 }));
+      g.appendChild(s("text", { x: x + 8, y: y + 19, fill: hot ? "#fff" : C("--text"), "font-size": 11, "font-family": "var(--font-mono)", text: label }));
+      svg.appendChild(g); return { x, y };
+    }
+    function render(query) {
+      svg.innerHTML = ""; addArrow(svg);
+      if (mode === "clustered") {
+        svg.appendChild(s("text", { x: 360, y: 22, "text-anchor": "middle", fill: C("--accent-2"), "font-size": 12, "font-weight": 700, text: "Clustered index — the rows live INSIDE the index, sorted by primary key (id)" }));
+        rows.slice().sort((a, b) => a.id - b.id).forEach((r, i) => {
+          const hot = query && r.id === 3;
+          const g = s("g");
+          g.appendChild(s("rect", { x: 270, y: 50 + i * 44, width: 190, height: 34, rx: 6, fill: hot ? C("--accent") : C("--bg-elev-2"), stroke: hot ? C("--accent") : C("--accent-2"), "stroke-width": 1.5 }));
+          g.appendChild(s("text", { x: 280, y: 72 + i * 44, fill: hot ? "#fff" : C("--text"), "font-size": 12, "font-family": "var(--font-mono)", text: "id:" + r.id + " → " + r.name + ", " + r.city }));
+          svg.appendChild(g);
+        });
+        status.innerHTML = query ? "Query <code>WHERE id=3</code>: jump straight to the row — <b>the data is the index leaf</b>, no separate heap lookup." : "There's no separate table — the primary-key index <b>stores the full row</b> in its leaves. Used by MySQL InnoDB & SQLite.";
+        return;
+      }
+      // secondary & covering share a heap on the right + an index on the left
+      const covering = mode === "covering";
+      svg.appendChild(s("text", { x: 120, y: 22, "text-anchor": "middle", fill: C("--accent-2"), "font-size": 12, "font-weight": 700, text: covering ? "Covering index (city, name)" : "Secondary index on (city)" }));
+      svg.appendChild(s("text", { x: 560, y: 22, "text-anchor": "middle", fill: C("--accent"), "font-size": 12, "font-weight": 700, text: "Table heap (rows by insertion)" }));
+      const heaps = rows.map((r, i) => heapRow(485, 44 + i * 42, r, query && r.city === "London", covering && query));
+      const sorted = rows.map((r, i) => ({ r, i })).sort((a, b) => a.r.city.localeCompare(b.r.city) || a.r.id - b.r.id);
+      sorted.forEach((o, k) => {
+        const hot = query && o.r.city === "London";
+        const label = covering ? (o.r.city + " | " + o.r.name) : (o.r.city + " → •");
+        const e = idxEntry(36, 44 + k * 42, label, hot);
+        if (!covering) {
+          const hp = heaps[o.i];
+          svg.appendChild(s("path", { d: "M204 " + (e.y + 14) + " C 320 " + (e.y + 14) + ", 360 " + (hp.y + 15) + ", 485 " + (hp.y + 15), fill: "none", stroke: hot ? C("--accent") : C("--border"), "stroke-width": hot ? 2.5 : 1.2, "marker-end": "url(#arr)", opacity: hot ? 1 : 0.5 }));
+        }
+      });
+      if (covering && query) svg.appendChild(s("text", { x: 560, y: 230, "text-anchor": "middle", fill: C("--green"), "font-size": 12, "font-weight": 700, text: "↑ heap NOT visited (index-only scan)" }));
+      status.innerHTML = covering
+        ? (query ? "Query <code>SELECT name WHERE city='London'</code>: answered <b>entirely from the index</b> — it already holds <code>name</code>. The heap is skipped: an <b>index-only scan</b>." : "A covering index <b>includes extra columns</b> (here <code>name</code>) so some queries never touch the table.")
+        : (query ? "Query <code>WHERE city='London'</code>: scan the index for London (2 entries), then <b>follow pointers</b> to the heap rows." : "A secondary index maps a non-key column to <b>row pointers</b> into the heap. Two London rows ⇒ two pointers.");
+    }
+    const group = h("div", { class: "btn-group" });
+    [["secondary", "Secondary"], ["clustered", "Clustered"], ["covering", "Covering"]].forEach(([m, lab]) => {
+      const b = btn(lab, () => { mode = m; [...group.children].forEach(c => c.classList.toggle("sel", c.dataset.m === m)); render(false); }); b.dataset.m = m; group.appendChild(b);
+    });
+    group.children[0].classList.add("sel");
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [group, btn("▶ Run a lookup", () => render(true), "primary")]), status,
+      h("div", { class: "viz-note", html: "Three ways an index relates to the data. <b>Secondary</b>: index → pointers → heap (an extra hop). <b>Clustered</b>: the row lives in the index leaf (no hop). <b>Covering</b>: the index carries enough columns to answer the query alone (<b>index-only scan</b>). Each trades write cost & storage for read speed." }));
+    render(false);
+  };
+
+  /* =========================================================
+     CH4 — Byte-level encoding (JSON vs Protobuf vs Avro)
+     ========================================================= */
+  VIZ["byte-encoder"] = function (root) {
+    let fmt = "json";
+    const COL = { userName: "--accent", favoriteNumber: "--green", interests: "--amber", frame: "--text-faint" };
+    const totals = { json: 81, protobuf: 33, avro: 32 };
+    const data = {
+      json: [
+        { field: "userName", bytes: 21, enc: '{"userName":"Martin",', note: "field NAME stored as text" },
+        { field: "favoriteNumber", bytes: 22, enc: '"favoriteNumber":1337,', note: "number as ASCII digits" },
+        { field: "interests", bytes: 38, enc: '"interests":["daydreaming","hacking"]}', note: "names repeated, very verbose" }
+      ],
+      protobuf: [
+        { field: "userName", bytes: 8, enc: "0a 06 Martin", note: "tag 1 + len 6 + 6 bytes" },
+        { field: "favoriteNumber", bytes: 3, enc: "10 b9 0a", note: "tag 2 + varint(1337)" },
+        { field: "interests", bytes: 22, enc: "1a 0b daydreaming · 1a 07 hacking", note: "tag 3 twice (repeated)" }
+      ],
+      avro: [
+        { field: "userName", bytes: 7, enc: "0c Martin", note: "len 6 + 6 bytes — NO tag/name" },
+        { field: "favoriteNumber", bytes: 2, enc: "f2 14", note: "zigzag varint(1337)" },
+        { field: "interests", bytes: 23, enc: "04 ⟨daydreaming⟩⟨hacking⟩ 00", note: "block count + items + end" }
+      ]
+    };
+    const W = 720, H = 70, svg = svgRoot(W, H);
+    const tbl = h("table", { class: "viz-mini-tbl" });
+    const cmp = h("div", { style: { marginTop: "14px" } });
+    function strip() {
+      svg.innerHTML = "";
+      const segs = data[fmt], total = totals[fmt], pad = 10, stripW = W - pad * 2;
+      let x = pad;
+      segs.forEach(seg => {
+        const w = (seg.bytes / total) * stripW;
+        svg.appendChild(s("rect", { x, y: 16, width: Math.max(2, w - 2), height: 30, rx: 4, fill: C(COL[seg.field]), opacity: 0.85 }));
+        if (w > 34) svg.appendChild(s("text", { x: x + w / 2, y: 36, "text-anchor": "middle", fill: "#fff", "font-size": 11, "font-weight": 700, text: seg.bytes + "B" }));
+        x += w;
+      });
+      svg.appendChild(s("text", { x: pad, y: 60, fill: C("--text-faint"), "font-size": 11, text: "← " + total + " bytes total on the wire →" }));
+    }
+    function table() {
+      tbl.innerHTML = "<tr><td style='color:var(--text)'><b>field</b></td><td style='text-align:left;color:var(--text)'><b>encoded as</b></td><td><b>bytes</b></td></tr>";
+      data[fmt].forEach(seg => {
+        const tr = h("tr");
+        tr.appendChild(h("td", { html: "<span style='color:var(" + COL[seg.field] + ")'>●</span> " + seg.field }));
+        tr.appendChild(h("td", { style: { textAlign: "left", fontFamily: "var(--font-mono)", fontSize: "12px" }, html: seg.enc + " <span style='color:var(--text-faint)'>— " + seg.note + "</span>" }));
+        tr.appendChild(h("td", { text: seg.bytes }));
+        tbl.appendChild(tr);
+      });
+    }
+    function compare() {
+      cmp.innerHTML = "";
+      const max = Math.max(...Object.values(totals));
+      [["json", "JSON"], ["protobuf", "Protocol Buffers"], ["avro", "Avro"]].forEach(([k, lab]) => {
+        const row = h("div", { style: { display: "flex", alignItems: "center", gap: "10px", margin: "6px 0" } });
+        const bar = h("div", { style: { height: "16px", width: (totals[k] / max * 100) + "%", borderRadius: "5px", background: k === fmt ? "linear-gradient(90deg,var(--accent),var(--accent-2))" : "var(--bg-elev-2)", border: "1px solid var(--border)", transition: "width .3s" } });
+        row.append(h("div", { style: { width: "120px", fontSize: "12.5px", fontWeight: k === fmt ? 700 : 500, color: k === fmt ? "var(--accent)" : "var(--text-dim)" }, text: lab }),
+          h("div", { style: { flex: "1" } }, [bar]), h("div", { class: "val", style: { minWidth: "44px" }, text: totals[k] + "B" }));
+        cmp.appendChild(row);
+      });
+    }
+    function render() { strip(); table(); compare(); }
+    const group = h("div", { class: "btn-group" });
+    [["json", "JSON"], ["protobuf", "Protobuf"], ["avro", "Avro"]].forEach(([m, lab]) => {
+      const b = btn(lab, () => { fmt = m; [...group.children].forEach(c => c.classList.toggle("sel", c.dataset.m === m)); render(); }); b.dataset.m = m; group.appendChild(b);
+    });
+    group.children[0].classList.add("sel");
+    root.append(
+      h("div", { class: "viz-note", style: { fontFamily: "var(--font-mono)", fontSize: "12px", color: "var(--text-dim)", marginTop: 0 }, html: 'record = { userName: "Martin", favoriteNumber: 1337, interests: ["daydreaming", "hacking"] }' }),
+      h("div", { class: "viz-controls" }, [group]),
+      h("div", { class: "viz-canvas-wrap" }, [svg]), tbl, cmp,
+      h("div", { class: "viz-note", html: "The same record in three encodings. <b>JSON</b> (81B) spells out every field <b>name</b> as text. <b>Protobuf</b> (33B) replaces names with 1-byte <b>field tags</b>. <b>Avro</b> (32B) stores <b>no tags or names at all</b> — just packed values — relying on the reader having the schema. Compactness is why binary formats dominate internal RPC & storage." }));
+    render();
+  };
+
+  /* =========================================================
+     CH5 — Version vectors: concurrent writes become siblings
+     ========================================================= */
+  VIZ["version-vectors"] = function (root) {
+    let scenario = "concurrent";
+    const W = 720, H = 210, svg = svgRoot(W, H);
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    const dots = h("div", { class: "step-dots" });
+    let steps = [], i = -1;
+    function build() {
+      if (scenario === "concurrent") steps = [
+        { lane: 1, txt: "Client 1 reads the cart — empty (v0)", srv: [{ v: "v0", items: [] }] },
+        { lane: 2, txt: "Client 2 also reads the cart — empty (v0). Both saw the same version.", srv: [{ v: "v0", items: [] }] },
+        { lane: 1, txt: "Client 1 writes [milk], based on v0 → server stores v1", srv: [{ v: "v1", items: ["milk"] }] },
+        { lane: 2, txt: "Client 2 writes [eggs], also based on v0 — concurrent! Server keeps BOTH as siblings.", sib: true, srv: [{ v: "v1", items: ["milk"] }, { v: "v2", items: ["eggs"] }] },
+        { lane: 1, txt: "A later read returns both siblings; the client MERGES them → [milk, eggs] (v3)", merged: true, srv: [{ v: "v3", items: ["milk", "eggs"] }] }
+      ];
+      else steps = [
+        { lane: 1, txt: "Client 1 writes [milk] → v1", srv: [{ v: "v1", items: ["milk"] }] },
+        { lane: 2, txt: "Client 2 reads [milk] (v1) FIRST — it now depends on v1 (causal, not concurrent)", srv: [{ v: "v1", items: ["milk"] }] },
+        { lane: 2, txt: "Client 2 writes [milk, eggs] based on v1 → clean overwrite, no siblings", srv: [{ v: "v2", items: ["milk", "eggs"] }] }
+      ];
+    }
+    function draw() {
+      svg.innerHTML = "";
+      const st = i >= 0 ? steps[i] : { srv: [{ v: "v0", items: [] }] };
+      // server state boxes
+      svg.appendChild(s("text", { x: 360, y: 18, "text-anchor": "middle", fill: C("--text-faint"), "font-size": 11, "font-weight": 700, text: "server state (replica)" }));
+      const boxes = st.srv, bw = 150, gap = 16, totalW = boxes.length * bw + (boxes.length - 1) * gap, sx = 360 - totalW / 2;
+      boxes.forEach((b, k) => {
+        const x = sx + k * (bw + gap), sib = boxes.length > 1, col = sib ? C("--red") : (st.merged ? C("--green") : C("--accent"));
+        svg.appendChild(s("rect", { x, y: 26, width: bw, height: 46, rx: 8, fill: C("--bg-elev-2"), stroke: col, "stroke-width": 2 }));
+        svg.appendChild(s("text", { x: x + 8, y: 44, fill: col, "font-size": 11, "font-weight": 700, "font-family": "var(--font-mono)", text: b.v + (sib ? " (sibling)" : "") }));
+        svg.appendChild(s("text", { x: x + 8, y: 62, fill: C("--text"), "font-size": 11, "font-family": "var(--font-mono)", text: "[" + b.items.join(", ") + "]" }));
+      });
+      // client lanes
+      [["Client 1", 120, "--accent-2"], ["Client 2", 165, "--cyan"]].forEach(([lab, yy, c]) => {
+        svg.appendChild(s("line", { x1: 90, y1: yy, x2: 660, y2: yy, stroke: C("--border"), "stroke-width": 2 }));
+        svg.appendChild(s("text", { x: 30, y: yy + 4, fill: C(c), "font-size": 12, "font-weight": 700, text: lab }));
+      });
+      for (let k = 0; k <= i; k++) {
+        const stp = steps[k], yy = stp.lane === 1 ? 120 : 165, x = 100 + k * (550 / Math.max(1, steps.length - 1));
+        const col = stp.sib ? C("--red") : stp.merged ? C("--green") : C(stp.lane === 1 ? "--accent-2" : "--cyan");
+        svg.appendChild(s("circle", { cx: x, cy: yy, r: 9, fill: col }));
+      }
+      dots.innerHTML = ""; steps.forEach((_, k) => dots.appendChild(h("div", { class: "sd" + (k < i ? " done" : "") + (k === i ? " on" : "") })));
+    }
+    function step() { if (i < steps.length - 1) { i++; const st = steps[i]; status.innerHTML = (st.sib ? "🔀 <span style='color:var(--red)'>" : st.merged ? "✅ <span style='color:var(--green)'>" : "<span>") + st.txt + "</span>"; draw(); } }
+    function reset(m) { if (m !== undefined) scenario = m; build(); i = -1; status.innerHTML = scenario === "concurrent" ? "Two clients about to edit the same cart with no coordination." : "Client 2 will read Client 1's write before writing."; draw(); }
+    const group = h("div", { class: "btn-group" });
+    const bc = btn("Concurrent", () => { reset("concurrent"); selM(); }); bc.dataset.m = "c";
+    const bs = btn("Causal (sequential)", () => { reset("causal"); selM(); }); bs.dataset.m = "s";
+    function selM() { bc.classList.toggle("sel", scenario === "concurrent"); bs.classList.toggle("sel", scenario === "causal"); }
+    group.append(bc, bs); selM();
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [btn("▶ Step", step, "primary"), btn("↺ Reset", () => reset()), group, dots]), status,
+      h("div", { class: "viz-note", html: "Dynamo-style stores use <b>version vectors</b> to tell apart <b>causal</b> writes (one saw the other → safe overwrite) from <b>concurrent</b> writes (both based on the same version → kept as <b>siblings</b>). Siblings are handed back to the app to <b>merge</b> (here, union the carts). This is why a deleted item can reappear if merging just unions." }));
+    reset();
+  };
+
+  /* =========================================================
+     CH5 — Multi-leader replication topologies
+     ========================================================= */
+  VIZ["replication-topologies"] = function (root) {
+    const t = timers();
+    let topo = "all-to-all";
+    const W = 460, H = 320, cx = 230, cy = 160, R = 110, N = 4;
+    const svg = svgRoot(W, H);
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function pos(i) { const a = -Math.PI / 2 + i * 2 * Math.PI / N; return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; }
+    function edges() {
+      if (topo === "circular") return [[0, 1], [1, 2], [2, 3], [3, 0]];
+      if (topo === "star") return [[0, 1], [0, 2], [0, 3]];
+      const e = []; for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) e.push([a, b]); return e;
+    }
+    function draw(active) {
+      svg.innerHTML = "";
+      edges().forEach(([a, b]) => { const p = pos(a), q = pos(b); svg.appendChild(s("line", { x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: C("--border"), "stroke-width": 2 })); });
+      for (let i = 0; i < N; i++) {
+        const p = pos(i), isHub = topo === "star" && i === 0, on = active && active.has(i);
+        svg.appendChild(s("circle", { cx: p[0], cy: p[1], r: 26, fill: on ? C("--accent") : C("--bg-elev-2"), stroke: isHub ? C("--accent-2") : C("--accent"), "stroke-width": isHub ? 3.5 : 2 }));
+        svg.appendChild(s("text", { x: p[0], y: p[1] - 1, "text-anchor": "middle", fill: on ? "#fff" : C("--text"), "font-size": 12, "font-weight": 700, text: "L" + i }));
+        svg.appendChild(s("text", { x: p[0], y: p[1] + 12, "text-anchor": "middle", fill: on ? "#fff" : C("--text-faint"), "font-size": 8, text: isHub ? "hub" : "leader" }));
+      }
+    }
+    function propagate() {
+      const adj = {}; for (let i = 0; i < N; i++) adj[i] = [];
+      edges().forEach(([a, b]) => { adj[a].push(b); adj[b].push(a); });
+      let frontier = new Set([0]), seen = new Set([0]), hop = 0;
+      status.innerHTML = "✍️ L0 accepts a write — propagating to its peers…"; draw(new Set(seen));
+      const tick = () => {
+        const next = new Set();
+        frontier.forEach(n => adj[n].forEach(m => { if (!seen.has(m)) { seen.add(m); next.add(m); } }));
+        if (!next.size) { status.innerHTML = "✅ All " + N + " leaders converged in <b>" + hop + " hop" + (hop > 1 ? "s" : "") + "</b>." + (topo === "circular" ? " A circular chain is fragile: one dead node halts propagation." : topo === "star" ? " The hub is a single point of failure." : " All-to-all is robust, but writes can arrive out of causal order."); return; }
+        hop++; frontier = next; next.forEach(n => seen.add(n)); draw(new Set(seen)); t.set(tick, 850);
+      };
+      t.set(tick, 850);
+    }
+    const group = h("div", { class: "btn-group" });
+    [["all-to-all", "All-to-all"], ["star", "Star"], ["circular", "Circular"]].forEach(([m, lab]) => {
+      const b = btn(lab, () => { topo = m; [...group.children].forEach(c => c.classList.toggle("sel", c.dataset.m === m)); status.textContent = ""; draw(); }); b.dataset.m = m; group.appendChild(b);
+    });
+    group.children[0].classList.add("sel");
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls center" }, [group, btn("✍️ Send a write from L0", propagate, "primary")]), status,
+      h("div", { class: "viz-note", html: "With <b>multiple leaders</b> (e.g. one per datacenter), every write must reach every other leader. <b>All-to-all</b> tolerates a node loss but can deliver writes out of order. <b>Star</b> and <b>circular</b> need fewer links but introduce a single point of failure — if one node dies, propagation breaks until it's bypassed." }));
+    draw();
+  };
+
+  /* =========================================================
+     CH6 — Secondary-index partitioning (local vs global)
+     ========================================================= */
+  VIZ["secondary-index-partitioning"] = function (root) {
+    let mode = "local", op = null;
+    const W = 720, H = 300, svg = svgRoot(W, H);
+    const cars = [
+      { id: 191, color: "red", p: 0 }, { id: 214, color: "blue", p: 0 },
+      { id: 306, color: "red", p: 1 }, { id: 412, color: "black", p: 1 },
+      { id: 533, color: "blue", p: 2 }, { id: 618, color: "red", p: 2 }
+    ];
+    const stat = h("div", { class: "stat-row" });
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    const colVar = c => c === "red" ? "--red" : c === "blue" ? "--accent" : "--text";
+    function partBox(x, label, hot) {
+      svg.appendChild(s("rect", { x, y: 40, width: 200, height: 220, rx: 10, fill: hot ? C("--accent-glow") : C("--bg-elev-2"), stroke: hot ? C("--accent") : C("--border"), "stroke-width": hot ? 2.5 : 1.5 }));
+      svg.appendChild(s("text", { x: x + 100, y: 60, "text-anchor": "middle", fill: hot ? C("--accent") : C("--text-dim"), "font-size": 12, "font-weight": 700, text: label }));
+    }
+    function render() {
+      svg.innerHTML = "";
+      const touched = new Set();
+      const readColor = "red";
+      for (let p = 0; p < 3; p++) {
+        const x = 20 + p * 235;
+        let hot = false;
+        if (op === "read") hot = mode === "local" ? true : false;
+        if (op === "write" && p === 1) hot = true;
+        const mine = cars.filter(c => c.p === p);
+        partBox(x, "Data partition " + p, hot);
+        if (hot) touched.add("d" + p);
+        mine.forEach((c, k) => {
+          svg.appendChild(s("circle", { cx: x + 24, cy: 84 + k * 26, r: 7, fill: C(colVar(c.color)) }));
+          svg.appendChild(s("text", { x: x + 38, y: 88 + k * 26, fill: C("--text-dim"), "font-size": 11, "font-family": "var(--font-mono)", text: "car:" + c.id }));
+        });
+        if (mode === "local") {
+          svg.appendChild(s("text", { x: x + 12, y: 200, fill: C("--accent-2"), "font-size": 10, "font-weight": 700, text: "local index:" }));
+          const colors = [...new Set(mine.map(c => c.color))];
+          svg.appendChild(s("text", { x: x + 12, y: 216, fill: C("--text-faint"), "font-size": 10, "font-family": "var(--font-mono)", text: colors.map(cl => cl[0]).join(",") + " → ids" }));
+        }
+      }
+      if (mode === "global") {
+        // global index partitioned by term, shown as a strip below
+        const terms = [["a–h: black,blue", 0], ["i–z: red", 1]];
+        terms.forEach(([lab, gp], k) => {
+          const x = 120 + k * 320, hot = (op === "read" && gp === 1) || (op === "write");
+          if (hot) {} 
+          svg.appendChild(s("rect", { x, y: 270, width: 300, height: 24, rx: 6, fill: ((op === "read" && lab.includes("red")) || (op === "write" && lab.includes("red"))) ? C("--accent-glow") : C("--bg-elev-2"), stroke: ((op === "read" && lab.includes("red")) || (op === "write" && lab.includes("red"))) ? C("--accent") : C("--border"), "stroke-width": 1.5 }));
+          svg.appendChild(s("text", { x: x + 10, y: 286, fill: C("--text-dim"), "font-size": 10.5, "font-weight": 600, text: "global idx " + lab }));
+        });
+      }
+      // stats
+      let readN, writeN;
+      if (mode === "local") { readN = 3; writeN = 1; }
+      else { readN = 1; writeN = 2; }
+      stat.innerHTML = "";
+      stat.append(
+        h("div", { class: "stat " + (mode === "local" ? "bad" : "ok") }, [h("div", { class: "stat-val", text: readN }), h("div", { class: "stat-label", text: "partitions read touches" })]),
+        h("div", { class: "stat " + (mode === "local" ? "ok" : "bad") }, [h("div", { class: "stat-val", text: writeN }), h("div", { class: "stat-label", text: "partitions a write touches" })])
+      );
+    }
+    const group = h("div", { class: "btn-group" });
+    [["local", "Local (by document)"], ["global", "Global (by term)"]].forEach(([m, lab]) => {
+      const b = btn(lab, () => { mode = m; op = null; [...group.children].forEach(c => c.classList.toggle("sel", c.dataset.m === m)); status.textContent = ""; render(); }); b.dataset.m = m; group.appendChild(b);
+    });
+    group.children[0].classList.add("sel");
+    function doRead() { op = "read"; render(); status.innerHTML = mode === "local" ? "🔎 Query <code>color=red</code>: the index is split <b>by document</b>, so every partition might hold a red car — <b>scatter/gather across all 3</b>." : "🔎 Query <code>color=red</code>: the global index for 'red' lives on <b>one</b> partition — a single, efficient read."; }
+    function doWrite() { op = "write"; render(); status.innerHTML = mode === "local" ? "✍️ Add a red car to partition 1: only <b>that one partition</b>'s local index updates — writes are cheap." : "✍️ Add a red car to partition 1: the <b>data</b> partition AND the (possibly remote) <b>global index</b> partition for 'red' must both update — often done asynchronously."; }
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [group, btn("🔎 Read color=red", doRead, "primary"), btn("✍️ Write a red car", doWrite)]),
+      stat, status,
+      h("div", { class: "viz-note", html: "Secondary indexes don't fit partitioning neatly. <b>Local (document-partitioned)</b>: each partition indexes its own rows — cheap writes, but reads <b>scatter/gather</b> everywhere. <b>Global (term-partitioned)</b>: the index is split by the search term — fast reads from one partition, but a single write may update several index partitions. A classic read-vs-write trade-off." }));
+    render();
+  };
+
+  /* =========================================================
+     CH7 — Write skew (the on-call doctors)
+     ========================================================= */
+  VIZ["write-skew"] = function (root) {
+    let serializable = false;
+    const W = 720, H = 200, svg = svgRoot(W, H);
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    const dots = h("div", { class: "step-dots" });
+    let steps = [], i = -1, alice, bob;
+    function build() {
+      if (!serializable) steps = [
+        { lane: 1, txt: "Alice's txn: SELECT count(on_call) → sees 2 (Alice + Bob). 2 ≥ 1 ✓, so she may go off.", a: "on", b: "on" },
+        { lane: 2, txt: "Bob's txn (on its own snapshot): also sees 2. 2 ≥ 1 ✓, so he may go off too.", a: "on", b: "on" },
+        { lane: 1, txt: "Alice updates herself → off call, commits.", a: "off", b: "on" },
+        { lane: 2, txt: "Bob updates himself → off call, commits. Neither saw the other's change.", a: "off", b: "off", bad: true }
+      ];
+      else steps = [
+        { lane: 1, txt: "Alice's txn reads the on-call set (premise: 2 on call), goes off, commits.", a: "off", b: "on" },
+        { lane: 2, txt: "Bob's txn read the same premise — but SSI sees that premise was changed by Alice.", a: "off", b: "on" },
+        { lane: 2, txt: "Bob's commit is ABORTED & retried; he now sees only himself on call and stays on.", a: "off", b: "on", ok: true }
+      ];
+    }
+    function draw() {
+      svg.innerHTML = "";
+      const st = i >= 0 ? steps[i] : { a: "on", b: "on" };
+      alice = st.a; bob = st.b;
+      [["Dr. Alice", 200, alice], ["Dr. Bob", 430, bob]].forEach(([lab, x, stt]) => {
+        const on = stt === "on";
+        svg.appendChild(s("rect", { x, y: 16, width: 130, height: 50, rx: 10, fill: C("--bg-elev-2"), stroke: on ? C("--green") : C("--text-faint"), "stroke-width": 2 }));
+        svg.appendChild(s("text", { x: x + 65, y: 36, "text-anchor": "middle", fill: C("--text"), "font-size": 12, "font-weight": 700, text: lab }));
+        svg.appendChild(s("text", { x: x + 65, y: 55, "text-anchor": "middle", fill: on ? C("--green") : C("--text-faint"), "font-size": 12, "font-weight": 700, text: on ? "● ON CALL" : "○ off" }));
+      });
+      const cnt = (alice === "on" ? 1 : 0) + (bob === "on" ? 1 : 0);
+      const bad = cnt === 0;
+      svg.appendChild(s("text", { x: 360, y: 92, "text-anchor": "middle", fill: bad ? C("--red") : C("--text-dim"), "font-size": 12, "font-weight": 700, text: "doctors on call: " + cnt + (bad ? "  ✗ invariant broken!" : "  (need ≥ 1)") }));
+      [["T1 · Alice", 120, "--accent-2"], ["T2 · Bob", 160, "--cyan"]].forEach(([lab, yy, c]) => {
+        svg.appendChild(s("line", { x1: 100, y1: yy, x2: 660, y2: yy, stroke: C("--border"), "stroke-width": 2 }));
+        svg.appendChild(s("text", { x: 20, y: yy + 4, fill: C(c), "font-size": 11, "font-weight": 700, text: lab }));
+      });
+      for (let k = 0; k <= i; k++) {
+        const stp = steps[k], yy = stp.lane === 1 ? 120 : 160, x = 110 + k * (540 / Math.max(1, steps.length - 1));
+        const col = stp.bad ? C("--red") : stp.ok ? C("--green") : C(stp.lane === 1 ? "--accent-2" : "--cyan");
+        svg.appendChild(s("circle", { cx: x, cy: yy, r: 9, fill: col }));
+      }
+      dots.innerHTML = ""; steps.forEach((_, k) => dots.appendChild(h("div", { class: "sd" + (k < i ? " done" : "") + (k === i ? " on" : "") })));
+    }
+    function step() { if (i < steps.length - 1) { i++; const st = steps[i]; status.innerHTML = (st.bad ? "💥 <span style='color:var(--red)'>" : st.ok ? "✅ <span style='color:var(--green)'>" : "<span>") + st.txt + "</span>"; draw(); } }
+    function reset(m) { if (m !== undefined) serializable = m; build(); i = -1; status.innerHTML = serializable ? "Serializable isolation will detect the conflicting premise." : "Snapshot isolation: each txn reads its own consistent snapshot."; draw(); }
+    const group = h("div", { class: "btn-group" });
+    const b1 = btn("Snapshot isolation", () => { reset(false); selM(); }); b1.dataset.m = "s";
+    const b2 = btn("Serializable", () => { reset(true); selM(); }); b2.dataset.m = "z";
+    function selM() { b1.classList.toggle("sel", !serializable); b2.classList.toggle("sel", serializable); }
+    group.append(b1, b2); selM();
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [btn("▶ Step", step, "primary"), btn("↺ Reset", () => reset()), group, dots]), status,
+      h("div", { class: "viz-note", html: "<b>Write skew</b>: two transactions read the same data, then update <b>different</b> rows, together breaking an invariant. Each doctor checks \"is someone else on call?\", sees yes, and goes off — leaving nobody. Snapshot isolation can't stop it (they touch different rows); only <b>serializable</b> isolation (or materializing the conflict) does." }));
+    reset();
+  };
+
+  /* =========================================================
+     CH7 — MVCC / snapshot isolation (versioned rows)
+     ========================================================= */
+  VIZ["mvcc-snapshot"] = function (root) {
+    const READER = 50;
+    let versions, nextTx;
+    function init() { versions = [{ val: "$500", by: 10, del: null }]; nextTx = 55; }
+    init();
+    const W = 720, H = 250, svg = svgRoot(W, H);
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function visibleTo(txid) {
+      // newest version created before txid and not deleted before txid
+      for (let k = versions.length - 1; k >= 0; k--) {
+        const v = versions[k];
+        if (v.by < txid && (v.del === null || v.del >= txid)) return k;
+      }
+      return -1;
+    }
+    function draw() {
+      svg.innerHTML = "";
+      svg.appendChild(s("text", { x: 20, y: 22, fill: C("--text-faint"), "font-size": 11, "font-weight": 700, text: "version history of row `balance` (newest at bottom)" }));
+      const readerIdx = visibleTo(READER), currentIdx = visibleTo(nextTx + 1);
+      versions.forEach((v, k) => {
+        const y = 40 + k * 40, isReader = k === readerIdx, isCur = k === currentIdx;
+        svg.appendChild(s("rect", { x: 200, y, width: 230, height: 32, rx: 7, fill: C("--bg-elev-2"), stroke: v.del !== null ? C("--text-faint") : C("--accent"), "stroke-width": 1.5, opacity: v.del !== null ? 0.55 : 1 }));
+        svg.appendChild(s("text", { x: 214, y: y + 21, fill: C("--text"), "font-size": 12, "font-family": "var(--font-mono)", text: v.val + "   created by txn " + v.by + (v.del !== null ? ", deleted by " + v.del : "") }));
+        if (isReader) { svg.appendChild(s("text", { x: 110, y: y + 21, "text-anchor": "end", fill: C("--accent-2"), "font-size": 11, "font-weight": 700, text: "Reader@50 sees ▶" })); svg.appendChild(s("rect", { x: 200, y, width: 230, height: 32, rx: 7, fill: "none", stroke: C("--accent-2"), "stroke-width": 2.5 })); }
+        if (isCur) svg.appendChild(s("text", { x: 450, y: y + 21, fill: C("--green"), "font-size": 11, "font-weight": 700, text: "◀ current" }));
+      });
+      svg.appendChild(s("text", { x: 360, y: 40 + versions.length * 40 + 14, "text-anchor": "middle", fill: C("--text-dim"), "font-size": 11, text: "Reader transaction 50 is long-running; writers keep committing newer versions." }));
+    }
+    function write() {
+      const cur = versions[visibleTo(nextTx + 1)];
+      const newVal = "$" + (parseInt(cur.val.slice(1)) + 100);
+      versions[versions.indexOf(cur)].del = nextTx;
+      versions.push({ val: newVal, by: nextTx, del: null });
+      status.innerHTML = "✍️ Txn " + nextTx + " commits " + newVal + " → a NEW version. Reader@50 is unaffected: that version's <code>by=" + nextTx + " &gt; 50</code>, so it stays invisible to the reader.";
+      nextTx += 5; draw();
+    }
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [btn("✍️ A writer commits +$100", write, "primary"), btn("↺ Reset", () => { init(); status.textContent = ""; draw(); })]), status,
+      h("div", { class: "viz-note", html: "<b>MVCC</b> keeps multiple committed <b>versions</b> of each row, tagged with the transaction id that created (and later deleted) them. A reader sees only versions <b>committed before it started</b> and not yet deleted at that point. So long-running <b>Reader@50</b> keeps seeing $500 no matter how many newer versions writers commit — a stable, consistent <b>snapshot</b>, with readers never blocking writers." }));
+    draw();
+  };
+
+  /* =========================================================
+     CH8 — Fencing tokens vs the zombie leader
+     ========================================================= */
+  VIZ["fencing-tokens"] = function (root) {
+    let fencing = true;
+    const W = 720, H = 230, svg = svgRoot(W, H);
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    const dots = h("div", { class: "step-dots" });
+    let steps = [], i = -1;
+    function build() {
+      steps = [
+        { c1: { tok: 33, st: "holds lock" }, c2: { tok: null, st: "idle" }, store: { hi: 0, last: "—" }, txt: "Client 1 acquires the lock → fencing token 33." },
+        { c1: { tok: 33, st: "⏸ GC PAUSE" }, c2: { tok: null, st: "idle" }, store: { hi: 0, last: "—" }, txt: "Client 1 freezes in a long stop-the-world GC pause. Its lease quietly expires." },
+        { c1: { tok: 33, st: "⏸ paused" }, c2: { tok: 34, st: "holds lock" }, store: { hi: 0, last: "—" }, txt: "Lease expired → Client 2 acquires the lock → token 34. Now there are two 'leaders'." },
+        { c1: { tok: 33, st: "🧟 ZOMBIE" }, c2: { tok: 34, st: "holds lock" }, store: fencing ? { hi: 0, last: "—" } : { hi: 0, last: "—" }, txt: "Client 1 wakes up — still thinks it holds the lock! It sends a write with token 33." },
+        fencing
+          ? { c1: { tok: 33, st: "🧟 rejected" }, c2: { tok: 34, st: "holds lock" }, store: { hi: 33, last: "✗ rejected tok 33" }, reject: true, txt: "Storage records the highest token it's seen. Token 33 ≥ nothing newer yet, so it's accepted — but watch the next step." }
+          : { c1: { tok: 33, st: "🧟 wrote!" }, c2: { tok: 34, st: "holds lock" }, store: { hi: null, last: "💥 zombie write" }, corrupt: true, txt: "No fencing: storage blindly accepts the zombie's write → 💥 corruption." },
+        fencing
+          ? { c1: { tok: 33, st: "🧟 stale" }, c2: { tok: 34, st: "writes" }, store: { hi: 34, last: "✓ accepted tok 34" }, ok: true, txt: "Client 2 writes with token 34. Storage now rejects ANY later write with token < 34 — so the zombie's 33 is fenced out. ✓" }
+          : { c1: { tok: 33, st: "🧟" }, c2: { tok: 34, st: "writes" }, store: { hi: null, last: "💥 overwritten" }, corrupt: true, txt: "Client 2's good write may now race/clash with the zombie's — data integrity is lost." }
+      ];
+      if (fencing) { steps[3].store = { hi: 0, last: "—" }; }
+    }
+    function badge(x, label, tok, st, col) {
+      svg.appendChild(s("rect", { x, y: 30, width: 150, height: 60, rx: 10, fill: C("--bg-elev-2"), stroke: col, "stroke-width": 2 }));
+      svg.appendChild(s("text", { x: x + 75, y: 50, "text-anchor": "middle", fill: C("--text"), "font-size": 12, "font-weight": 700, text: label }));
+      svg.appendChild(s("text", { x: x + 75, y: 68, "text-anchor": "middle", fill: col, "font-size": 11, "font-weight": 700, text: tok !== null ? "token " + tok : "no token" }));
+      svg.appendChild(s("text", { x: x + 75, y: 83, "text-anchor": "middle", fill: C("--text-dim"), "font-size": 10.5, text: st }));
+    }
+    function draw() {
+      svg.innerHTML = "";
+      const st = i >= 0 ? steps[i] : { c1: { tok: null, st: "idle" }, c2: { tok: null, st: "idle" }, store: { hi: 0, last: "—" } };
+      badge(40, "Client 1", st.c1.tok, st.c1.st, st.c1.st.indexOf("🧟") >= 0 ? C("--red") : (st.c1.st.indexOf("⏸") >= 0 ? C("--amber") : C("--accent-2")));
+      badge(285, "Client 2", st.c2.tok, st.c2.st, st.c2.tok ? C("--green") : C("--text-faint"));
+      // storage
+      const corrupt = st.corrupt;
+      svg.appendChild(s("rect", { x: 530, y: 30, width: 160, height: 90, rx: 10, fill: C("--bg-elev-2"), stroke: corrupt ? C("--red") : C("--accent"), "stroke-width": 2 }));
+      svg.appendChild(s("text", { x: 610, y: 50, "text-anchor": "middle", fill: corrupt ? C("--red") : C("--accent"), "font-size": 12, "font-weight": 700, text: "Storage" }));
+      svg.appendChild(s("text", { x: 610, y: 72, "text-anchor": "middle", fill: C("--text-dim"), "font-size": 11, "font-family": "var(--font-mono)", text: fencing ? "max token: " + (st.store.hi === null ? "?" : st.store.hi) : "no fencing" }));
+      svg.appendChild(s("text", { x: 610, y: 92, "text-anchor": "middle", fill: st.reject ? C("--green") : corrupt ? C("--red") : C("--text"), "font-size": 10.5, text: st.store.last }));
+      dots.innerHTML = ""; steps.forEach((_, k) => dots.appendChild(h("div", { class: "sd" + (k < i ? " done" : "") + (k === i ? " on" : "") })));
+    }
+    function step() { if (i < steps.length - 1) { i++; const st = steps[i]; status.innerHTML = (st.corrupt ? "💥 <span style='color:var(--red)'>" : st.ok ? "✅ <span style='color:var(--green)'>" : "<span>") + st.txt + "</span>"; draw(); } }
+    function reset(m) { if (m !== undefined) fencing = m; build(); i = -1; status.innerHTML = fencing ? "The lock service hands out a monotonically increasing token with every grant." : "No fencing token — storage trusts whoever writes."; draw(); }
+    const group = h("div", { class: "btn-group" });
+    const b1 = btn("With fencing", () => { reset(true); selM(); }); b1.dataset.m = "f";
+    const b2 = btn("No fencing", () => { reset(false); selM(); }); b2.dataset.m = "n";
+    function selM() { b1.classList.toggle("sel", fencing); b2.classList.toggle("sel", !fencing); }
+    group.append(b1, b2); selM();
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [btn("▶ Step", step, "primary"), btn("↺ Reset", () => reset()), group, dots]), status,
+      h("div", { class: "viz-note", html: "A process holding a lock can <b>pause</b> (GC, VM migration) past its lease, become a <b>zombie</b>, and wake up still believing it's the leader. The fix is a <b>fencing token</b>: the lock service issues an ever-increasing number, and storage <b>rejects any write with a token lower than the highest it has seen</b>. The zombie's stale token 33 is fenced out once token 34 has been used." }));
+    reset();
+  };
+
+  /* =========================================================
+     CH9 — Lamport timestamps (logical clocks)
+     ========================================================= */
+  VIZ["lamport-clock"] = function (root) {
+    const W = 720, H = 250, svg = svgRoot(W, H), x0 = 120, xW = 540;
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    const dots = h("div", { class: "step-dots" });
+    // scenario: events & messages; counter = max(local, received)+1
+    const script = [
+      { type: "ev", node: 0, txt: "Local event on N1 → counter 0→1. Timestamp (1, N1)." },
+      { type: "ev", node: 0, txt: "Another local event on N1 → counter 1→2. (2, N1)." },
+      { type: "ev", node: 1, txt: "Local event on N2 → counter 0→1. (1, N2)." },
+      { type: "msg", from: 0, to: 1, carries: 2, txt: "N1 sends a message to N2 carrying its clock = 2. N2 sets counter = max(1, 2)+1 = 3. The clock JUMPS forward to preserve causality." },
+      { type: "ev", node: 2, txt: "Local event on N3 → counter 0→1. (1, N3)." },
+      { type: "msg", from: 1, to: 2, carries: 3, txt: "N2 → N3 carrying 3. N3 sets counter = max(1, 3)+1 = 4. (4, N3)." }
+    ];
+    let i = -1, counters = [0, 0, 0], placed = [];
+    const NODES = [["N1", 60, "--accent"], ["N2", 130, "--accent-2"], ["N3", 200, "--green"]];
+    function draw() {
+      svg.innerHTML = ""; addArrow(svg);
+      NODES.forEach(([lab, yy, c], n) => {
+        svg.appendChild(s("line", { x1: x0, y1: yy, x2: x0 + xW, y2: yy, stroke: C("--border"), "stroke-width": 2 }));
+        svg.appendChild(s("rect", { x: 24, y: yy - 16, width: 78, height: 32, rx: 8, fill: C("--bg-elev-2"), stroke: C(c), "stroke-width": 2 }));
+        svg.appendChild(s("text", { x: 40, y: yy + 5, fill: C("--text"), "font-size": 12, "font-weight": 700, text: lab }));
+        svg.appendChild(s("text", { x: 92, y: yy + 5, "text-anchor": "end", fill: C(c), "font-size": 15, "font-weight": 800, "font-family": "var(--font-mono)", text: counters[n] }));
+      });
+      placed.forEach(p => {
+        if (p.msg) {
+          const y1 = NODES[p.from][1], y2 = NODES[p.to][1];
+          svg.appendChild(s("line", { x1: p.x, y1: y1 + (y2 > y1 ? 8 : -8), x2: p.x + 60, y2: y2 + (y2 > y1 ? -8 : 8), stroke: C("--amber"), "stroke-width": 2, "marker-end": "url(#arr)" }));
+        }
+        const yy = NODES[p.node][1];
+        svg.appendChild(s("circle", { cx: p.x, cy: yy, r: 12, fill: p.jump ? C("--amber") : C(NODES[p.node][2]) }));
+        svg.appendChild(s("text", { x: p.x, y: yy + 4, "text-anchor": "middle", fill: "#fff", "font-size": 11, "font-weight": 700, text: p.val }));
+      });
+      svg.appendChild(s("text", { x: x0, y: 232, fill: C("--text-faint"), "font-size": 11, text: "rule: on any event counter++,  on receive counter = max(local, msg)+1 — timestamp is (counter, nodeId)" }));
+      dots.innerHTML = ""; script.forEach((_, k) => dots.appendChild(h("div", { class: "sd" + (k < i ? " done" : "") + (k === i ? " on" : "") })));
+    }
+    function step() {
+      if (i >= script.length - 1) return;
+      i++; const a = script[i], x = x0 + 40 + i * (xW - 70) / script.length;
+      if (a.type === "ev") { counters[a.node]++; placed.push({ node: a.node, x, val: counters[a.node] }); }
+      else { const prev = counters[a.to]; counters[a.to] = Math.max(counters[a.to], a.carries) + 1; placed.push({ node: a.to, x, val: counters[a.to], jump: true, msg: true, from: a.from, to: a.to }); }
+      status.innerHTML = "<span>" + a.txt + "</span>"; draw();
+    }
+    function reset() { i = -1; counters = [0, 0, 0]; placed = []; status.textContent = "Each node keeps a counter. Step through events and messages."; draw(); }
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [btn("▶ Step", step, "primary"), btn("↺ Reset", reset), dots]), status,
+      h("div", { class: "viz-note", html: "<b>Lamport timestamps</b> give a <b>total order consistent with causality</b> using just a counter per node plus the node id as a tie-breaker. The trick: a received message carries the sender's counter, and the receiver jumps to <code>max(local, received)+1</code> (the amber events). So if event A causally happened-before B, then timestamp(A) &lt; timestamp(B). They can't, however, tell you whether two events were truly <b>concurrent</b>." }));
+    reset();
+  };
+
+  /* =========================================================
+     CH10 — MapReduce join algorithms
+     ========================================================= */
+  VIZ["join-algorithms"] = function (root) {
+    let mode = "sort-merge";
+    const W = 720, H = 300, svg = svgRoot(W, H);
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function box(x, y, w, hh, label, col, sub) {
+      svg.appendChild(s("rect", { x, y, width: w, height: hh, rx: 8, fill: C("--bg-elev-2"), stroke: col || C("--border"), "stroke-width": 1.5 }));
+      svg.appendChild(s("text", { x: x + w / 2, y: y + (sub ? hh / 2 - 2 : hh / 2 + 4), "text-anchor": "middle", fill: C("--text"), "font-size": 11.5, "font-weight": 700, text: label }));
+      if (sub) svg.appendChild(s("text", { x: x + w / 2, y: y + hh / 2 + 14, "text-anchor": "middle", fill: C("--text-faint"), "font-size": 10, text: sub }));
+    }
+    function arrow(x1, y1, x2, y2) { svg.appendChild(s("line", { x1, y1, x2, y2, stroke: C("--text-faint"), "stroke-width": 2, "marker-end": "url(#arr)" })); }
+    function render() {
+      svg.innerHTML = ""; addArrow(svg);
+      if (mode === "sort-merge") {
+        box(20, 40, 130, 44, "Users", C("--accent"), "by user_id");
+        box(20, 150, 130, 44, "Activity", C("--accent-2"), "by user_id");
+        box(210, 95, 130, 44, "Map", C("--green"), "emit key=user_id");
+        box(400, 60, 150, 110, "Shuffle", C("--amber"), "sort + group by key");
+        box(600, 95, 100, 44, "Reduce", C("--accent"), "join sides");
+        arrow(150, 62, 210, 110); arrow(150, 172, 210, 124); arrow(340, 117, 400, 115); arrow(550, 115, 600, 117);
+        status.innerHTML = "<b>Sort-merge / reduce-side join:</b> map both datasets to the same join key; the <b>shuffle</b> brings all records with the same key to one reducer, which joins them. Fully general — works for any join — but pays the full shuffle cost.";
+      } else if (mode === "broadcast") {
+        box(20, 130, 140, 44, "Users (small)", C("--accent"), "fits in memory");
+        [0, 1, 2].forEach(k => {
+          box(300, 30 + k * 90, 170, 60, "Mapper " + k, C("--green"), "hash-join in RAM");
+          arrow(160, 152, 300, 60 + k * 90);
+          box(540, 40 + k * 90, 150, 40, "Activity chunk " + k, C("--accent-2"));
+          arrow(540, 60 + k * 90, 470, 60 + k * 90);
+        });
+        status.innerHTML = "<b>Broadcast hash join (map-side):</b> if one side is small, load it into a hash table in <b>every mapper's memory</b>; stream the large side past it. <b>No reducer, no shuffle</b> — very fast when one input is small.";
+      } else {
+        [0, 1, 2].forEach(k => {
+          box(40, 40 + k * 80, 150, 34, "Users P" + k, C("--accent"));
+          box(40 + 0, 78 + k * 80, 150, 0, "", C("--border"));
+          box(250, 40 + k * 80, 150, 34, "Activity P" + k, C("--accent-2"));
+          box(470, 40 + k * 80, 150, 34, "Join P" + k, C("--green"));
+          arrow(190, 57 + k * 80, 250, 57 + k * 80); arrow(400, 57 + k * 80, 470, 57 + k * 80);
+        });
+        status.innerHTML = "<b>Partitioned hash join (map-side):</b> if <b>both</b> inputs are already partitioned the same way by the join key, mapper k only needs partition k of each side. Cheapest of all — but requires the inputs to be co-partitioned beforehand.";
+      }
+    }
+    const group = h("div", { class: "btn-group" });
+    [["sort-merge", "Sort-merge (reduce-side)"], ["broadcast", "Broadcast hash"], ["partitioned", "Partitioned hash"]].forEach(([m, lab]) => {
+      const b = btn(lab, () => { mode = m; [...group.children].forEach(c => c.classList.toggle("sel", c.dataset.m === m)); render(); }); b.dataset.m = m; group.appendChild(b);
+    });
+    group.children[0].classList.add("sel");
+    root.append(h("div", { class: "viz-controls" }, [group]), h("div", { class: "viz-canvas-wrap" }, [svg]), status,
+      h("div", { class: "viz-note", html: "Because mappers and reducers only see data <b>by key</b>, joins must be expressed as one of these patterns. The choice depends on input sizes and whether the data is already partitioned — picking the right one is what makes big-data joins tractable." }));
+    render();
+  };
+
+  /* =========================================================
+     CH11 — Stream window types
+     ========================================================= */
+  VIZ["stream-windows"] = function (root) {
+    let kind = "tumbling", size = 3;
+    const W = 720, H = 170, x0 = 50, xW = 630, y = 110, TMAX = 12;
+    const svg = svgRoot(W, H);
+    const evTimes = [0.5, 1.2, 2.1, 3.4, 3.8, 5.0, 6.2, 6.5, 9.1, 9.6, 10.2, 11.3];
+    const tx = v => x0 + (v / TMAX) * xW;
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function windows() {
+      const wins = [];
+      if (kind === "tumbling") for (let t = 0; t < TMAX; t += size) wins.push([t, Math.min(TMAX, t + size)]);
+      else if (kind === "hopping") for (let t = 0; t + size <= TMAX + 0.001; t += Math.max(1, Math.round(size / 2))) wins.push([t, t + size]);
+      else if (kind === "sliding") evTimes.forEach(e => wins.push([Math.max(0, e - size / 2), Math.min(TMAX, e + size / 2)]));
+      else { // session: gap-based
+        let start = evTimes[0], prev = evTimes[0];
+        for (let k = 1; k < evTimes.length; k++) { if (evTimes[k] - prev > size) { wins.push([start - 0.2, prev + 0.2]); start = evTimes[k]; } prev = evTimes[k]; }
+        wins.push([start - 0.2, prev + 0.2]);
+      }
+      return wins;
+    }
+    function draw() {
+      svg.innerHTML = "";
+      const wins = windows();
+      wins.forEach((w, k) => {
+        const col = ["--accent", "--accent-2", "--green", "--amber", "--cyan", "--pink"][k % 6];
+        svg.appendChild(s("rect", { x: tx(w[0]), y: 30, width: Math.max(2, tx(w[1]) - tx(w[0])), height: 70, rx: 5, fill: C(col), opacity: kind === "sliding" ? 0.08 : 0.16, stroke: C(col), "stroke-width": 1 }));
+      });
+      svg.appendChild(s("line", { x1: x0, y1: y, x2: x0 + xW, y2: y, stroke: C("--border"), "stroke-width": 2 }));
+      for (let t = 0; t <= TMAX; t += 1) { svg.appendChild(s("line", { x1: tx(t), y1: y - 3, x2: tx(t), y2: y + 3, stroke: C("--text-faint") })); svg.appendChild(s("text", { x: tx(t), y: y + 18, "text-anchor": "middle", fill: C("--text-faint"), "font-size": 9, text: t })); }
+      evTimes.forEach(e => { svg.appendChild(s("circle", { cx: tx(e), cy: y, r: 6, fill: C("--text"), stroke: C("--bg"), "stroke-width": 1.5 })); });
+      svg.appendChild(s("text", { x: x0, y: 22, fill: C("--text-faint"), "font-size": 11, "font-weight": 700, text: wins.length + " " + kind + " window" + (wins.length > 1 ? "s" : "") }));
+    }
+    const group = h("div", { class: "btn-group" });
+    [["tumbling", "Tumbling"], ["hopping", "Hopping"], ["sliding", "Sliding"], ["session", "Session"]].forEach(([m, lab]) => {
+      const b = btn(lab, () => { kind = m; [...group.children].forEach(c => c.classList.toggle("sel", c.dataset.m === m)); setNote(); draw(); }); b.dataset.m = m; group.appendChild(b);
+    });
+    group.children[0].classList.add("sel");
+    const valSpan = h("span", { class: "val", text: size });
+    const slider = h("input", { type: "range", min: 1, max: 5, value: size });
+    slider.addEventListener("input", () => { size = +slider.value; valSpan.textContent = size; setNote(); draw(); });
+    const sliderRow = h("div", { class: "slider-row" }, [h("label", { text: "Size / gap" }), slider, valSpan]);
+    function setNote() {
+      const notes = {
+        tumbling: "<b>Tumbling:</b> fixed-length, <b>non-overlapping</b> buckets. Every event belongs to exactly one window. (e.g. per-minute counts.)",
+        hopping: "<b>Hopping:</b> fixed length but <b>overlapping</b> (the hop is smaller than the size), so an event can land in several windows. (e.g. a 5-min average updated every minute.)",
+        sliding: "<b>Sliding:</b> a window centred on each event — groups all events within an interval of <b>each other</b>, not fixed clock boundaries.",
+        session: "<b>Session:</b> no fixed length — a window groups a burst of activity and closes after a <b>gap</b> of inactivity. Great for per-user sessions."
+      };
+      status.innerHTML = notes[kind];
+    }
+    root.append(h("div", { class: "viz-controls" }, [group, sliderRow]), h("div", { class: "viz-canvas-wrap" }, [svg]), status,
+      h("div", { class: "viz-note", html: "Stream aggregation happens over <b>windows</b>. The same stream of events groups very differently depending on the window type — drag the slider to change the window size (or the session gap) and watch the buckets redraw." }));
+    setNote(); draw();
+  };
+
+  /* =========================================================
+     CH12 — Lambda architecture vs the unified log (kappa)
+     ========================================================= */
+  VIZ["lambda-architecture"] = function (root) {
+    const t = timers();
+    let mode = "log";
+    const W = 720, H = 300, svg = svgRoot(W, H);
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function box(x, y, w, hh, label, col, sub) {
+      const g = s("g");
+      g.appendChild(s("rect", { x, y, width: w, height: hh, rx: 9, fill: C("--bg-elev-2"), stroke: col || C("--border"), "stroke-width": 2 }));
+      g.appendChild(s("text", { x: x + w / 2, y: y + (sub ? hh / 2 - 2 : hh / 2 + 4), "text-anchor": "middle", fill: C("--text"), "font-size": 11.5, "font-weight": 700, text: label }));
+      if (sub) g.appendChild(s("text", { x: x + w / 2, y: y + hh / 2 + 14, "text-anchor": "middle", fill: C("--text-faint"), "font-size": 9.5, text: sub }));
+      svg.appendChild(g); return { x, y, w, hh, cx: x + w / 2, cy: y + hh / 2 };
+    }
+    function arrow(a, b, col) { svg.appendChild(s("line", { x1: a.x + a.w, y1: a.cy, x2: b.x, y2: b.cy, stroke: col || C("--text-faint"), "stroke-width": 2, "marker-end": "url(#arr)" })); }
+    let nodes = {};
+    function render() {
+      svg.innerHTML = ""; addArrow(svg);
+      if (mode === "lambda") {
+        nodes.src = box(20, 120, 110, 50, "Events", C("--accent-2"));
+        nodes.batch = box(230, 40, 180, 50, "Batch layer", C("--accent"), "recompute from scratch");
+        nodes.speed = box(230, 200, 180, 50, "Speed layer", C("--amber"), "fast, approximate");
+        nodes.bview = box(470, 40, 120, 50, "Batch views", C("--accent"));
+        nodes.sview = box(470, 200, 120, 50, "Realtime views", C("--amber"));
+        nodes.serve = box(620, 120, 80, 50, "Serving", C("--green"), "merge");
+        arrow(nodes.src, nodes.batch); arrow(nodes.src, nodes.speed);
+        arrow(nodes.batch, nodes.bview); arrow(nodes.speed, nodes.sview);
+        arrow(nodes.bview, nodes.serve, C("--accent")); arrow(nodes.sview, nodes.serve, C("--amber"));
+        status.innerHTML = "<b>Lambda architecture:</b> run a slow-but-accurate <b>batch layer</b> and a fast-but-approximate <b>speed layer</b> in parallel, then merge at read time. Powerful, but you maintain the <b>same logic twice</b> in two systems — a real operational burden.";
+      } else {
+        nodes.src = box(20, 120, 110, 50, "Events", C("--accent-2"));
+        nodes.log = box(200, 110, 150, 70, "Ordered log", C("--accent"), "single source of truth");
+        nodes.proc = box(410, 120, 120, 50, "Stream processor", C("--green"));
+        nodes.idx = box(590, 30, 110, 40, "Search index", C("--accent"));
+        nodes.cache = box(590, 110, 110, 40, "Cache", C("--accent"));
+        nodes.olap = box(590, 190, 110, 40, "Warehouse", C("--accent"));
+        arrow(nodes.src, nodes.log); arrow(nodes.log, nodes.proc);
+        [nodes.idx, nodes.cache, nodes.olap].forEach(n => svg.appendChild(s("line", { x1: nodes.proc.x + nodes.proc.w, y1: nodes.proc.cy, x2: n.x, y2: n.cy, stroke: C("--text-faint"), "stroke-width": 2, "marker-end": "url(#arr)" })));
+        status.innerHTML = "<b>Unified log (kappa / \"unbundled database\"):</b> all writes go through <b>one ordered log</b>; every derived view is built by the same stream processor consuming that log. One code path, and you can <b>rebuild any view by replaying</b> the log — Kleppmann's preferred direction.";
+      }
+    }
+    function flow() {
+      const path = mode === "lambda" ? [nodes.src, nodes.batch, nodes.bview, nodes.serve] : [nodes.src, nodes.log, nodes.proc, nodes.idx];
+      let k = 0;
+      const pulse = s("circle", { r: 7, fill: C("--green") }); svg.appendChild(pulse);
+      const move = () => {
+        if (k >= path.length) { pulse.remove(); return; }
+        pulse.setAttribute("cx", path[k].cx); pulse.setAttribute("cy", path[k].cy);
+        k++; t.set(move, 500);
+      };
+      move();
+    }
+    const group = h("div", { class: "btn-group" });
+    const b1 = btn("Unified log (kappa)", () => { mode = "log"; selM(); render(); }); b1.dataset.m = "log";
+    const b2 = btn("Lambda", () => { mode = "lambda"; selM(); render(); }); b2.dataset.m = "lambda";
+    function selM() { b1.classList.toggle("sel", mode === "log"); b2.classList.toggle("sel", mode === "lambda"); }
+    group.append(b1, b2); selM();
+    root.append(h("div", { class: "viz-controls" }, [group, btn("▶ Ingest an event", flow, "primary")]), h("div", { class: "viz-canvas-wrap" }, [svg]), status,
+      h("div", { class: "viz-note", html: "Two ways to combine specialized systems into one architecture. The book critiques <b>Lambda</b>'s duplicated logic and favors treating an <b>ordered log as the source of truth</b>, with every index, cache, and warehouse as a <b>derived view</b> that can be rebuilt by replaying the log — the heart of \"unbundling the database.\"" }));
+    render();
+  };
+
+  /* =========================================================
+     CH2 — Query playground: SQL vs Cypher over one dataset
+     ========================================================= */
+  VIZ["query-playground"] = function (root) {
+    let lang = "cypher", qid = "emigrate", ran = false;
+    const within = { Idaho: "USA", USA: "NorthAmerica", Beaune: "France", France: "Europe", London: "England", England: "Europe", Tokyo: "Japan", Japan: "Asia" };
+    const people = [
+      { name: "Lucy", born: "Idaho", lives: "London" },
+      { name: "Alain", born: "Beaune", lives: "Idaho" },
+      { name: "Bob", born: "London", lives: "London" },
+      { name: "Mei", born: "Tokyo", lives: "London" }
+    ];
+    function chain(place) { const out = [place]; let p = place; while (within[p]) { p = within[p]; out.push(p); } return out; }
+    function inRegion(place, region) { return chain(place).includes(region); }
+    const queries = {
+      emigrate: {
+        label: "Emigrated US → Europe",
+        cypher: "MATCH (p)-[:BORN_IN]->()-[:WITHIN*0..]->(us {name:'USA'}),\n      (p)-[:LIVES_IN]->()-[:WITHIN*0..]->(eu {name:'Europe'})\nRETURN p.name",
+        sql: "SELECT p.name FROM people p\nWHERE within_recursive(p.born_in)  @> 'USA'\n  AND within_recursive(p.lives_in) @> 'Europe';",
+        note: "In Cypher this is a fixed-length pattern. In SQL the <code>WITHIN*</code> traversal needs a <b>recursive CTE</b> (here hidden behind a helper) — graph queries get much harder in SQL as the path grows.",
+        run: () => people.filter(p => inRegion(p.born, "USA") && inRegion(p.lives, "Europe")).map(p => p.name)
+      },
+      london: {
+        label: "Living in London",
+        cypher: "MATCH (p)-[:LIVES_IN]->(:Location {name:'London'})\nRETURN p.name",
+        sql: "SELECT name FROM people\nWHERE lives_in = 'London';",
+        note: "A direct relationship — both languages express it easily. The graph shines only when traversals are <b>variable-length</b>.",
+        run: () => people.filter(p => p.lives === "London").map(p => p.name)
+      },
+      bornEurope: {
+        label: "Born anywhere in Europe",
+        cypher: "MATCH (p)-[:BORN_IN]->()-[:WITHIN*0..]->(:Location {name:'Europe'})\nRETURN p.name",
+        sql: "WITH RECURSIVE in_europe(loc) AS (\n  SELECT 'Europe'\n  UNION SELECT name FROM places, in_europe\n   WHERE places.within = in_europe.loc)\nSELECT name FROM people\nWHERE born_in IN (SELECT loc FROM in_europe);",
+        note: "Here the SQL <b>recursive CTE</b> is fully visible — it walks the <code>within</code> hierarchy upward. The Cypher <code>WITHIN*0..</code> does the same in a few characters.",
+        run: () => people.filter(p => inRegion(p.born, "Europe")).map(p => p.name)
+      }
+    };
+    const codeEl = h("pre", { style: { margin: "12px 0 0", maxHeight: "200px" } });
+    const codeInner = h("code", { style: { fontSize: "12.5px" } });
+    codeEl.appendChild(codeInner);
+    const noteEl = h("div", { class: "viz-note" });
+    const resultEl = h("div", { style: { marginTop: "14px" } });
+    function renderCode() {
+      const q = queries[qid];
+      codeInner.textContent = (lang === "cypher" ? q.cypher : q.sql);
+      noteEl.innerHTML = q.note;
+      resultEl.innerHTML = ran ? "" : "<div class='viz-note' style='margin-top:14px'>Pick a question, choose a language, then ▶ Run.</div>";
+      if (ran) drawResults();
+    }
+    function drawResults() {
+      const q = queries[qid], hits = q.run();
+      resultEl.innerHTML = "";
+      resultEl.appendChild(h("div", { style: { fontSize: "12px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--text-faint)", marginBottom: "8px" }, text: hits.length + " row" + (hits.length === 1 ? "" : "s") + " returned" }));
+      const grid = h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px" } });
+      people.forEach(p => {
+        const hit = hits.includes(p.name);
+        grid.appendChild(h("div", { style: { padding: "8px 12px", borderRadius: "9px", border: "1px solid " + (hit ? "var(--green)" : "var(--border)"), background: hit ? "color-mix(in srgb, var(--green) 14%, transparent)" : "var(--bg-elev-2)", opacity: hit ? "1" : "0.5", fontSize: "12.5px" } }, [
+          h("b", { text: p.name }),
+          h("span", { style: { color: "var(--text-faint)" }, text: "  born " + p.born + " · lives " + p.lives })
+        ]));
+      });
+      resultEl.appendChild(grid);
+    }
+    const qGroup = h("div", { class: "btn-group" });
+    Object.keys(queries).forEach(k => { const b = btn(queries[k].label, () => { qid = k; ran = false; [...qGroup.children].forEach(c => c.classList.toggle("sel", c.dataset.q === k)); renderCode(); }); b.dataset.q = k; qGroup.appendChild(b); });
+    qGroup.children[0].classList.add("sel");
+    const lGroup = h("div", { class: "btn-group" });
+    const bc = btn("Cypher (graph)", () => { lang = "cypher"; selL(); renderCode(); }); bc.dataset.l = "cypher";
+    const bs = btn("SQL (relational)", () => { lang = "sql"; selL(); renderCode(); }); bs.dataset.l = "sql";
+    function selL() { bc.classList.toggle("sel", lang === "cypher"); bs.classList.toggle("sel", lang === "sql"); }
+    lGroup.append(bc, bs); selL();
+    root.append(
+      h("div", { class: "viz-controls" }, [qGroup]),
+      h("div", { class: "viz-controls" }, [lGroup, btn("▶ Run query", () => { ran = true; renderCode(); }, "primary")]),
+      codeEl, noteEl, resultEl,
+      h("div", { class: "viz-note", html: "The same question in a <b>graph</b> language (Cypher) and the <b>relational</b> one (SQL), over one dataset of people and a <code>within</code> place-hierarchy. Notice how a variable-length traversal (<code>WITHIN*</code>) is trivial in Cypher but needs a <b>recursive CTE</b> in SQL — the practical reason graph databases exist." }));
+    renderCode();
+  };
+
+  /* =========================================================
+     CH10 — Pregel / PageRank (bulk synchronous parallel)
+     ========================================================= */
+  VIZ["pregel-pagerank"] = function (root) {
+    const W = 460, H = 320, svg = svgRoot(W, H);
+    const nodes = [
+      { id: "A", x: 110, y: 80 }, { id: "B", x: 340, y: 70 },
+      { id: "C", x: 380, y: 230 }, { id: "D", x: 150, y: 250 }, { id: "E", x: 240, y: 160 }
+    ];
+    const edges = [["A", "B"], ["A", "E"], ["B", "C"], ["C", "E"], ["D", "A"], ["D", "E"], ["E", "B"]];
+    const N = nodes.length, d = 0.85;
+    const byId = {}; nodes.forEach(n => byId[n.id] = n);
+    const out = {}; nodes.forEach(n => out[n.id] = edges.filter(e => e[0] === n.id).map(e => e[1]));
+    let rank, superstep;
+    function init() { rank = {}; nodes.forEach(n => rank[n.id] = 1 / N); superstep = 0; }
+    init();
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function draw(msgs) {
+      svg.innerHTML = ""; addArrow(svg);
+      edges.forEach(([a, b]) => { const p = byId[a], q = byId[b]; svg.appendChild(s("line", { x1: p.x, y1: p.y, x2: q.x, y2: q.y, stroke: C("--border"), "stroke-width": 1.5, "marker-end": "url(#arr)" })); });
+      (msgs || []).forEach(m => { const p = byId[m.from], q = byId[m.to]; svg.appendChild(s("line", { x1: p.x, y1: p.y, x2: q.x, y2: q.y, stroke: C("--amber"), "stroke-width": 2.5, "marker-end": "url(#arr)" })); });
+      nodes.forEach(n => {
+        const r = 14 + rank[n.id] * 80;
+        svg.appendChild(s("circle", { cx: n.x, cy: n.y, r, fill: C("--accent"), opacity: 0.18 + rank[n.id] * 1.4 }));
+        svg.appendChild(s("circle", { cx: n.x, cy: n.y, r, fill: "none", stroke: C("--accent"), "stroke-width": 2 }));
+        svg.appendChild(s("text", { x: n.x, y: n.y - 2, "text-anchor": "middle", fill: C("--text"), "font-size": 13, "font-weight": 700, text: n.id }));
+        svg.appendChild(s("text", { x: n.x, y: n.y + 12, "text-anchor": "middle", fill: C("--text-dim"), "font-size": 10, "font-family": "var(--font-mono)", text: rank[n.id].toFixed(3) }));
+      });
+      svg.appendChild(s("text", { x: 14, y: 24, fill: C("--accent-2"), "font-size": 12, "font-weight": 700, text: "superstep " + superstep }));
+    }
+    function step() {
+      const msgs = [];
+      const incoming = {}; nodes.forEach(n => incoming[n.id] = 0);
+      nodes.forEach(n => { const dests = out[n.id]; if (dests.length) dests.forEach(t => { incoming[t] += rank[n.id] / dests.length; msgs.push({ from: n.id, to: t }); }); });
+      const newRank = {}; nodes.forEach(n => newRank[n.id] = (1 - d) / N + d * incoming[n.id]);
+      // re-normalize lost rank from dangling (none here, but keep stable)
+      rank = newRank; superstep++;
+      const top = nodes.slice().sort((a, b) => rank[b.id] - rank[a.id])[0];
+      status.innerHTML = "Superstep <b>" + superstep + "</b>: every vertex sent its rank ÷ out-degree along its edges (amber), then recomputed rank = (1−d)/N + d·Σ(incoming). Leader so far: <b>" + top.id + "</b> (" + rank[top.id].toFixed(3) + ").";
+      draw(msgs);
+    }
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls center" }, [btn("▶ Run a superstep", step, "primary"), btn("↺ Reset", () => { init(); status.textContent = "Every vertex starts with rank 1/N = " + (1 / N).toFixed(3) + "."; draw(); })]),
+      status,
+      h("div", { class: "viz-note", html: "Iterative graph algorithms like <b>PageRank</b> use the <b>Pregel / bulk-synchronous-parallel</b> model: in each <b>superstep</b>, every vertex reads the messages sent to it last round, updates its state, and sends new messages along its edges. The framework barrier-syncs between supersteps. Circle size = rank — step a few times and watch the ranks <b>converge</b> on the well-connected vertices." }));
+    status.textContent = "Every vertex starts with rank 1/N = " + (1 / N).toFixed(3) + "."; draw();
+  };
+
+  /* =========================================================
+     CH11 — Change Data Capture pipeline
+     ========================================================= */
+  VIZ["cdc-pipeline"] = function (root) {
+    const t = timers();
+    const W = 720, H = 250, svg = svgRoot(W, H);
+    const rows = { 42: "Anna" };
+    const derived = { index: {}, cache: {}, warehouse: {} };
+    let logLen = 0, busy = false;
+    const status = h("div", { class: "viz-note", style: { minHeight: "22px", fontWeight: 600 } });
+    function box(x, y, w, hh, title, col) {
+      svg.appendChild(s("rect", { x, y, width: w, height: hh, rx: 10, fill: C("--bg-elev-2"), stroke: col, "stroke-width": 2 }));
+      svg.appendChild(s("text", { x: x + w / 2, y: y + 18, "text-anchor": "middle", fill: col, "font-size": 11.5, "font-weight": 700, text: title }));
+    }
+    function stateLine(obj) { const ks = Object.keys(obj); return ks.length ? ks.map(k => k + ":" + obj[k]).join(", ") : "(empty)"; }
+    function draw(pulse) {
+      svg.innerHTML = ""; addArrow(svg);
+      box(20, 90, 130, 70, "Source DB", C("--accent-2"));
+      svg.appendChild(s("text", { x: 85, y: 130, "text-anchor": "middle", fill: C("--text"), "font-size": 11, "font-family": "var(--font-mono)", text: stateLine(rows) }));
+      box(210, 90, 150, 70, "Change log (Kafka)", C("--accent"));
+      svg.appendChild(s("text", { x: 285, y: 130, "text-anchor": "middle", fill: C("--text-dim"), "font-size": 11, "font-family": "var(--font-mono)", text: logLen + " events" }));
+      const dv = [["Search index", "index", 20], ["Cache", "cache", 95], ["Warehouse", "warehouse", 170]];
+      dv.forEach(([title, key, y]) => {
+        box(540, y, 160, 60, title, C("--green"));
+        svg.appendChild(s("text", { x: 620, y: y + 40, "text-anchor": "middle", fill: C("--text"), "font-size": 11, "font-family": "var(--font-mono)", text: stateLine(derived[key]) }));
+      });
+      // arrows
+      svg.appendChild(s("line", { x1: 150, y1: 125, x2: 210, y2: 125, stroke: C("--text-faint"), "stroke-width": 2, "marker-end": "url(#arr)" }));
+      dv.forEach(([, , y]) => svg.appendChild(s("line", { x1: 360, y1: 125, x2: 540, y2: y + 30, stroke: C("--text-faint"), "stroke-width": 2, "marker-end": "url(#arr)" })));
+      if (pulse) { svg.appendChild(s("circle", { cx: pulse.x, cy: pulse.y, r: 8, fill: C("--amber") })); }
+    }
+    function flow(label, apply) {
+      if (busy) return; busy = true;
+      logLen++;
+      status.innerHTML = "✍️ " + label + " → appended to the change log…";
+      draw({ x: 180, y: 125 });
+      t.set(() => {
+        status.innerHTML = "📡 Consumers read the event and update every derived view…";
+        draw({ x: 450, y: 125 });
+        t.set(() => { apply(); status.innerHTML = "✅ All derived systems now reflect the change — one source of truth, many views kept in sync."; draw(); busy = false; }, 700);
+      }, 700);
+    }
+    root.append(h("div", { class: "viz-canvas-wrap" }, [svg]),
+      h("div", { class: "viz-controls" }, [
+        btn("✍️ Insert car 42", () => flow("INSERT car 42 = 'Anna'", () => { derived.index[42] = "Anna"; derived.cache[42] = "Anna"; derived.warehouse[42] = "Anna"; }), "primary"),
+        btn("✏️ Update 42 → 'Bo'", () => flow("UPDATE car 42 = 'Bo'", () => { rows[42] = "Bo"; derived.index[42] = "Bo"; derived.cache[42] = "Bo"; derived.warehouse[42] = "Bo"; })),
+        btn("🗑️ Delete 42", () => flow("DELETE car 42", () => { delete rows[42]; delete derived.index[42]; delete derived.cache[42]; delete derived.warehouse[42]; })),
+        btn("↺ Reset", () => { rows[42] = "Anna"; derived.index = {}; derived.cache = {}; derived.warehouse = {}; logLen = 0; status.textContent = "The derived views start empty; replay the log to fill them."; draw(); })
+      ]), status,
+      h("div", { class: "viz-note", html: "<b>Change Data Capture</b> turns every write to the source database into an ordered <b>event</b> on a log. Each derived system (search index, cache, warehouse) <b>subscribes</b> and applies the same events in the same order, so they all stay consistent with the one source of truth — and a brand-new consumer can rebuild its view by <b>replaying</b> the log from the start." }));
+    status.textContent = "The derived views start empty; replay the log to fill them."; draw();
+  };
+
+  /* =========================================================
      Quiz / knowledge check (data-driven; called by app.js)
      ========================================================= */
   VIZ.quiz = function (root, data, title) {
